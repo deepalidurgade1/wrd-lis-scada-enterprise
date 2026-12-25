@@ -8,4 +8,4 @@ pages_build_output_dir = "public"
 [[d1_databases]]
 binding = "DB"
 database_name = "wrd-lis-scada-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "40a07a40-be5d-4ee5-91f5-bb3581f21390"
