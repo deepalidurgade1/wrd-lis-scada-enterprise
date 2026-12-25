@@ -1,0 +1,1358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MAHARASHTRA LIS – State & District Live SCADA & Water Balance System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS for real .xlsx Excel Export -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    @keyframes flowDash {
+      to { stroke-dashoffset: -28; }
+    }
+    .pipe-flowing {
+      stroke-dasharray: 10 4;
+      animation: flowDash 0.9s linear infinite;
+    }
+    @keyframes spinPump {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .impeller-spin {
+      transform-origin: center;
+      transform-box: fill-box;
+      animation: spinPump 1.1s linear infinite;
+    }
+    .trend-tooltip {
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans min-h-screen flex flex-col">
+
+  <!-- TOP EXECUTIVE HEADER -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 cursor-pointer" onclick="goHome()">
+        <div class="w-10 h-10 rounded-xl bg-blue-700 text-white flex items-center justify-center font-bold text-lg shadow">
+          WRD
+        </div>
+        <div>
+          <h1 class="text-base md:text-lg font-bold text-slate-900 leading-tight">
+            MAHARASHTRA LIS – LIVE SCADA & WATER BALANCE
+          </h1>
+          <p class="text-xs text-slate-500">
+            Water Resources Department • State & District Executive Monitoring System
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Cloud D1 Status Pill -->
+        <span id="dbStatusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+          Checking Cloud D1...
+        </span>
+
+        <!-- Historical Date Picker -->
+        <div class="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1">
+          <span class="text-xs font-medium text-slate-600">Date:</span>
+          <input type="date" id="globalDatePicker" class="text-xs font-semibold bg-transparent text-slate-800 focus:outline-none" onchange="onDateChange()" />
+        </div>
+
+        <!-- Loss Threshold Selector -->
+        <div class="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1">
+          <span class="text-xs text-slate-600">Loss Alert:</span>
+          <select id="lossThresholdSelect" class="text-xs font-semibold bg-transparent text-slate-800 focus:outline-none" onchange="renderCurrentView()">
+            <option value="10" selected>&gt; 10%</option>
+            <option value="15">&gt; 15%</option>
+          </select>
+        </div>
+
+        <!-- Historical Excel Export Button -->
+        <button onclick="openExportModal()" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5">
+          <span>⬇ Excel Archive</span>
+        </button>
+
+        <!-- Officer Login / Portal Button -->
+        <button id="authBtn" onclick="openAuthOrPortal()" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white shadow-sm">
+          Officer Login
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- DEMO MODE INFO BAR (Hidden automatically when Cloudflare D1 is connected) -->
+  <div id="demoBanner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-900 text-xs px-4 py-2 text-center">
+    <strong>Local Demo Mode Active:</strong> Cloudflare D1 database is not linked yet. Deploy to Cloudflare Pages with D1 binding <code>DB</code> for live multi-user sync & 10-year archive.
+  </div>
+
+  <!-- MAIN CONTAINER -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
+    <!-- VIEW 1: STATE & DISTRICT OVERVIEW -->
+    <section id="viewOverview"></section>
+
+    <!-- VIEW 2: SCHEME DETAIL VIEW (MECHANICAL SCADA + CIVIL CANAL + AUDIT) -->
+    <section id="viewScheme" class="hidden"></section>
+  </main>
+
+  <!-- FLOATING TOOLTIP FOR 7/15 DAY TREND BLOCKS -->
+  <div id="trendTooltip" class="trend-tooltip fixed z-50 hidden bg-slate-900 text-white text-xs rounded-lg shadow-xl p-3 w-56 border border-slate-700"></div>
+
+  <!-- MODAL: OFFICER LOGIN -->
+  <div id="loginModal" class="fixed inset-0 bg-slate-900/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-lg font-bold text-slate-900">Officer Login (Data Entry)</h2>
+        <button onclick="closeModal('loginModal')" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">
+        Public Dashboard is visible to everyone. Authorized WRD Officers must login to enter Mechanical (Pump) or Civil (Canal) readings.
+      </p>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+          <input id="loginUser" type="text" placeholder="ee_admin / mech_eng / civil_eng" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+          <input id="loginPass" type="password" placeholder="Enter password" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div id="loginErr" class="text-xs text-red-600 hidden font-medium"></div>
+        <button onclick="handleLogin()" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2 rounded-lg text-sm">
+          Sign In
+        </button>
+      </div>
+      <div class="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-500 space-y-1">
+        <div class="font-semibold text-slate-700">Quick Demo Credentials:</div>
+        <div>• Executive Engineer (Full): <code class="bg-slate-100 px-1 rounded">ee_admin</code> / <code class="bg-slate-100 px-1 rounded">wrd@2026</code></div>
+        <div>• Mechanical Engineer: <code class="bg-slate-100 px-1 rounded">mech_eng</code> / <code class="bg-slate-100 px-1 rounded">mech@2026</code></div>
+        <div>• Civil Engineer: <code class="bg-slate-100 px-1 rounded">civil_eng</code> / <code class="bg-slate-100 px-1 rounded">civil@2026</code></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HISTORICAL EXCEL ARCHIVE EXPORT (6 Months / 1 Year / 10 Years) -->
+  <div id="exportModal" class="fixed inset-0 bg-slate-900/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200">
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="text-lg font-bold text-slate-900">Historical Archive & Excel Export</h2>
+        <button onclick="closeModal('exportModal')" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">
+        Download multi-sheet Excel (.xlsx) reports for any historical period stored in Cloudflare D1 (supports up to 10+ years of daily records).
+      </p>
+
+      <div class="flex flex-wrap gap-1.5 mb-4">
+        <button onclick="setExportPreset(7)" class="text-xs px-2.5 py-1 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 font-medium">Last 7 Days</button>
+        <button onclick="setExportPreset(15)" class="text-xs px-2.5 py-1 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 font-medium">Last 15 Days</button>
+        <button onclick="setExportPreset(30)" class="text-xs px-2.5 py-1 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 font-medium">Last 30 Days</button>
+        <button onclick="setExportPreset(180)" class="text-xs px-2.5 py-1 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 font-medium">Last 6 Months</button>
+        <button onclick="setExportPreset(365)" class="text-xs px-2.5 py-1 rounded-md bg-slate-100 hover:bg-blue-100 text-slate-700 font-medium">Last 1 Year</button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 mb-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">From Date</label>
+          <input id="exportFrom" type="date" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">To Date</label>
+          <input id="exportTo" type="date" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm" />
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-xs font-semibold text-slate-700 mb-1">Select Scheme</label>
+        <select id="exportSchemeSelect" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+          <option value="ALL">All Schemes (State-Wide Consolidated)</option>
+        </select>
+      </div>
+
+      <div id="exportStatus" class="text-xs text-slate-600 mb-3 hidden"></div>
+
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal('exportModal')" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+        <button id="btnDownloadExcel" onclick="downloadHistoricalExcel()" class="px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow">
+          ⬇ Download Excel (.xlsx)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: OFFICER DATA ENTRY PORTAL (MECHANICAL + CIVIL TABS) -->
+  <div id="portalModal" class="fixed inset-0 bg-slate-900/50 z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col border border-slate-200">
+      <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 rounded-t-2xl">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">Officer Data Entry Portal (Concurrency-Safe)</h2>
+          <p id="portalOfficerInfo" class="text-xs text-slate-600"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="logoutOfficer()" class="text-xs px-3 py-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-semibold">Logout</button>
+          <button onclick="closeModal('portalModal')" class="text-slate-400 hover:text-slate-700 text-2xl font-bold leading-none">&times;</button>
+        </div>
+      </div>
+
+      <div class="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
+        <div class="flex items-center gap-2">
+          <label class="text-xs font-semibold text-slate-700">Scheme:</label>
+          <select id="portalSchemeSelect" onchange="renderPortalContent()" class="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold"></select>
+        </div>
+        <div class="flex gap-2">
+          <button id="tabBtnMech" onclick="switchPortalTab('MECH')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 text-white">
+            ⚙ Mechanical (Pump Entry)
+          </button>
+          <button id="tabBtnCivil" onclick="switchPortalTab('CIVIL')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700">
+            🌊 Civil (Canal Entry)
+          </button>
+        </div>
+      </div>
+
+      <div id="portalBody" class="p-6 overflow-y-auto flex-1 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer class="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-500">
+    Maharashtra Water Resources Department • Enterprise LIS SCADA & Water Balance Dashboard • Powered by Cloudflare Pages & D1
+  </footer>
+
+<script>
+// ============================================================================
+// STATE & CONFIGURATION
+// ============================================================================
+let IS_CLOUD_D1 = false;
+let CURRENT_DATE = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+let SELECTED_SCHEME_ID = null;
+let ACTIVE_SCHEME_TAB = "MECH"; // MECH | CIVIL | AUDIT
+let TREND_DAYS = 15;
+let PORTAL_TAB = "MECH";
+let CURRENT_OFFICER = JSON.parse(localStorage.getItem("wrd_officer") || "null");
+
+let OVERVIEW_SCHEMES = [];
+let ACTIVE_SCHEME_DATA = null;
+
+// Local Demo Seed Data (Used automatically only when D1 is not bound yet)
+function buildLocalDemoData() {
+  const saved = localStorage.getItem("wrd_demo_store_v1");
+  if (saved) return JSON.parse(saved);
+
+  const schemes = [
+    { id: "mhaisal", district: "Sangli", scheme_name: "Mhaisal Lift Irrigation Scheme", river_source: "Krishna River", design_discharge: 14.0, total_pumps: 30 },
+    { id: "takari",  district: "Sangli", scheme_name: "Takari Lift Irrigation Scheme",  river_source: "Krishna River", design_discharge: 11.5, total_pumps: 24 },
+    { id: "tembhu",  district: "Satara", scheme_name: "Tembhu Lift Irrigation Scheme",  river_source: "Krishna River", design_discharge: 18.0, total_pumps: 36 },
+    { id: "urmodi",  district: "Satara", scheme_name: "Urmodi Lift Irrigation Scheme",  river_source: "Urmodi Dam",     design_discharge: 8.0,  total_pumps: 16 },
+    { id: "sinam",   district: "Solapur",scheme_name: "Sina Madha LIS",                 river_source: "Ujani Reservoir",design_discharge: 9.5,  total_pumps: 18 },
+    { id: "shirala", district: "Sangli", scheme_name: "Shirala Lift Irrigation Scheme", river_source: "Warna River",    design_discharge: 6.0,  total_pumps: 12 },
+    { id: "dudhg",   district: "Kolhapur",scheme_name: "Dudhganga Lift Scheme",         river_source: "Dudhganga River",design_discharge: 7.5,  total_pumps: 14 }
+  ];
+
+  const nodes = [
+    // Mhaisal (Balanced Right Branch, Storage Draw on Left Branch, Orange Loss on Sub-Canals C+D)
+    { id: "mh_s1",  scheme_id: "mhaisal", parent_id: null,     node_name: "Stage 1 Pump House (Mhaisal)",       node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 14.0, total_pumps: 12, discharge_cumecs: 11.2, pumps_running: 9, pumps_standby: 2, pumps_breakdown: 1, status: "ON", version: 1 },
+    { id: "mh_s2a", scheme_id: "mhaisal", parent_id: "mh_s1",  node_name: "Stage 2A (Right Branch - Direct)",   node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 7.5,  total_pumps: 10, discharge_cumecs: 6.0,  pumps_running: 7, pumps_standby: 3, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_s2b", scheme_id: "mhaisal", parent_id: "mh_s1",  node_name: "Stage 2B (Left Branch - Reservoir)", node_type: "PUMP_STAGE", has_storage: 1, design_discharge: 6.5,  total_pumps: 8,  discharge_cumecs: 5.8,  pumps_running: 6, pumps_standby: 2, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_mc1", scheme_id: "mhaisal", parent_id: "mh_s2a", node_name: "Mhaisal Main Canal (Right)",         node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 7.5,  total_pumps: 0,  discharge_cumecs: 5.8,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_sc1", scheme_id: "mhaisal", parent_id: "mh_mc1", node_name: "Sub-Canal A (Miraj East)",           node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 3.5,  total_pumps: 0,  discharge_cumecs: 2.8,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_sc2", scheme_id: "mhaisal", parent_id: "mh_mc1", node_name: "Sub-Canal B (Kavathe Mahankal)",     node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 4.0,  total_pumps: 0,  discharge_cumecs: 2.7,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_mc2", scheme_id: "mhaisal", parent_id: "mh_s2b", node_name: "Mhaisal Main Canal (Left - Jath)",   node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 6.5,  total_pumps: 0,  discharge_cumecs: 5.6,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_sc3", scheme_id: "mhaisal", parent_id: "mh_mc2", node_name: "Sub-Canal C (Jath Branch)",          node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 3.5,  total_pumps: 0,  discharge_cumecs: 2.5,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "mh_sc4", scheme_id: "mhaisal", parent_id: "mh_mc2", node_name: "Sub-Canal D (Tasgaon Distributary)", node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 3.0,  total_pumps: 0,  discharge_cumecs: 2.1,  pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+
+    // Takari
+    { id: "tk_s1",  scheme_id: "takari", parent_id: null,     node_name: "Stage 1 Pump House (Devrashtre)",   node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 11.5, total_pumps: 12, discharge_cumecs: 9.2, pumps_running: 9, pumps_standby: 3, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tk_s2",  scheme_id: "takari", parent_id: "tk_s1",  node_name: "Stage 2 Pump House (Storage Tank)", node_type: "PUMP_STAGE", has_storage: 1, design_discharge: 11.5, total_pumps: 12, discharge_cumecs: 9.0, pumps_running: 8, pumps_standby: 3, pumps_breakdown: 1, status: "ON", version: 1 },
+    { id: "tk_mc1", scheme_id: "takari", parent_id: "tk_s2",  node_name: "Takari Main Canal",                 node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 11.5, total_pumps: 0,  discharge_cumecs: 8.8, pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tk_sc1", scheme_id: "takari", parent_id: "tk_mc1", node_name: "Kadegaon Sub-Canal",                node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 6.0,  total_pumps: 0,  discharge_cumecs: 4.5, pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tk_sc2", scheme_id: "takari", parent_id: "tk_mc1", node_name: "Palus-Tasgaon Sub-Canal",           node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 5.5,  total_pumps: 0,  discharge_cumecs: 4.1, pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+
+    // Tembhu
+    { id: "tb_s1",  scheme_id: "tembhu", parent_id: null,     node_name: "Stage 1 Pump House (Tembhu)",       node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 18.0, total_pumps: 18, discharge_cumecs: 14.5, pumps_running: 14, pumps_standby: 3, pumps_breakdown: 1, status: "ON", version: 1 },
+    { id: "tb_s2a", scheme_id: "tembhu", parent_id: "tb_s1",  node_name: "Stage 2A (Karad-Atpadi Branch)",    node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 10.0, total_pumps: 10, discharge_cumecs: 8.0,  pumps_running: 8,  pumps_standby: 2, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tb_s2b", scheme_id: "tembhu", parent_id: "tb_s1",  node_name: "Stage 2B (Sangola Storage Branch)", node_type: "PUMP_STAGE", has_storage: 1, design_discharge: 8.0,  total_pumps: 8,  discharge_cumecs: 6.2,  pumps_running: 6,  pumps_standby: 2, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tb_mc1", scheme_id: "tembhu", parent_id: "tb_s2a", node_name: "Tembhu Main Canal",                 node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 10.0, total_pumps: 0,  discharge_cumecs: 7.8,  pumps_running: 0,  pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tb_sc1", scheme_id: "tembhu", parent_id: "tb_mc1", node_name: "Atpadi Distributary",               node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 5.0,  total_pumps: 0,  discharge_cumecs: 4.2,  pumps_running: 0,  pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "tb_sc2", scheme_id: "tembhu", parent_id: "tb_mc1", node_name: "Khanapur Distributary",             node_type: "SUB_CANAL",  has_storage: 0, design_discharge: 5.0,  total_pumps: 0,  discharge_cumecs: 4.1,  pumps_running: 0,  pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+
+    // Other schemes (compact)
+    { id: "ur_s1",  scheme_id: "urmodi", parent_id: null,     node_name: "Urmodi Stage 1 Pump House",         node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 8.0, total_pumps: 16, discharge_cumecs: 6.4, pumps_running: 12, pumps_standby: 4, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "ur_mc1", scheme_id: "urmodi", parent_id: "ur_s1",  node_name: "Urmodi Main Canal",                 node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 8.0, total_pumps: 0,  discharge_cumecs: 6.1, pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "sm_s1",  scheme_id: "sinam",  parent_id: null,     node_name: "Sina Madha Stage 1",                node_type: "PUMP_STAGE", has_storage: 1, design_discharge: 9.5, total_pumps: 18, discharge_cumecs: 7.0, pumps_running: 13, pumps_standby: 4, pumps_breakdown: 1, status: "ON", version: 1 },
+    { id: "sm_mc1", scheme_id: "sinam",  parent_id: "sm_s1",  node_name: "Madha Main Canal",                  node_type: "MAIN_CANAL", has_storage: 0, design_discharge: 9.5, total_pumps: 0,  discharge_cumecs: 6.8, pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "sh_s1",  scheme_id: "shirala",parent_id: null,     node_name: "Shirala Stage 1 Pump House",        node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 6.0, total_pumps: 12, discharge_cumecs: 4.5, pumps_running: 9, pumps_standby: 3, pumps_breakdown: 0, status: "ON", version: 1 },
+    { id: "dg_s1",  scheme_id: "dudhg",  parent_id: null,     node_name: "Dudhganga Stage 1",                 node_type: "PUMP_STAGE", has_storage: 0, design_discharge: 7.5, total_pumps: 14, discharge_cumecs: 5.8, pumps_running: 10, pumps_standby: 4, pumps_breakdown: 0, status: "ON", version: 1 }
+  ];
+
+  // Generate 15-day realistic trend history for demo mode
+  const today = new Date(CURRENT_DATE);
+  nodes.forEach((n, idx) => {
+    n.trend_by_date = {};
+    for (let d = 14; d >= 0; d--) {
+      const dt = new Date(today);
+      dt.setDate(dt.getDate() - d);
+      const iso = dt.toISOString().slice(0, 10);
+      const isOff = (d === 6 && idx % 3 === 0) || (d === 11 && idx % 4 === 1);
+      const factor = isOff ? 0 : (0.78 + ((idx * 7 + d * 13) % 22) / 100);
+      const q = d === 0 ? n.discharge_cumecs : Number((n.design_discharge * factor).toFixed(2));
+      n.trend_by_date[iso] = {
+        date: iso,
+        status: q === 0 ? "OFF" : (q < n.design_discharge * 0.5 ? "PARTIAL" : "ON"),
+        discharge: q,
+        pumps_running: q === 0 ? 0 : n.pumps_running
+      };
+    }
+  });
+
+  const store = {
+    schemes,
+    nodes,
+    audit_logs: [
+      { id: 1, scheme_id: "mhaisal", node_name: "Stage 1 Pump House (Mhaisal)", log_date: CURRENT_DATE, action_type: "UPDATE_MECH", old_discharge: 10.5, new_discharge: 11.2, officer_name: "Mechanical Section Engineer", officer_role: "MECH_ENG", details: "9 pumps active, 1 under scheduled maintenance", created_at: CURRENT_DATE + " 08:30:00" },
+      { id: 2, scheme_id: "mhaisal", node_name: "Sub-Canal D (Tasgaon Distributary)", log_date: CURRENT_DATE, action_type: "UPDATE_CIVIL", old_discharge: 2.5, new_discharge: 2.1, officer_name: "Civil Section Engineer", officer_role: "CIVIL_ENG", details: "Gate adjusted to 70%", created_at: CURRENT_DATE + " 09:15:00" }
+    ]
+  };
+  localStorage.setItem("wrd_demo_store_v1", JSON.stringify(store));
+  return store;
+}
+
+let DEMO_STORE = buildLocalDemoData();
+
+// ============================================================================
+// WATER BALANCE ENGINE (IDENTICAL TO BACKEND)
+// ============================================================================
+function evaluateWaterBalance(parentNode, childNodes) {
+  const maxLossPct = Number(document.getElementById("lossThresholdSelect")?.value || 10);
+  const qIn = Number(parentNode.discharge_cumecs || 0);
+  const qOut = Number(childNodes.reduce((s, c) => s + Number(c.discharge_cumecs || 0), 0).toFixed(2));
+  const diff = Number((qIn - qOut).toFixed(2));
+  const overTolerance = qIn * 0.02;
+  const lossPct = qIn > 0 ? Number(((diff / qIn) * 100).toFixed(1)) : 0;
+  const anyChildHasStorage = childNodes.some(c => Number(c.has_storage) === 1);
+
+  if (qIn === 0 && qOut === 0) {
+    return { status: "OFF", badge: "SYSTEM OFF", color: "gray", message: "No active flow.", diff, lossPct: 0, qIn, qOut };
+  }
+  if (!anyChildHasStorage) {
+    if (qOut > qIn + overTolerance) {
+      return { status: "MISMATCH_HIGH", badge: "MISMATCH ERROR", color: "red", message: `Check Readings: Downstream (${qOut} Cumecs) exceeds upstream (${qIn} Cumecs).`, diff, lossPct, qIn, qOut };
+    }
+    if (qIn > 0 && lossPct > maxLossPct) {
+      return { status: "MISMATCH_LOW", badge: "CHECK BALANCE", color: "orange", message: `Check Balance: High unaccounted loss of ${diff} Cumecs (${lossPct}%). Verify gate/canal readings.`, diff, lossPct, qIn, qOut };
+    }
+    return { status: "BALANCED", badge: "BALANCED", color: "green", message: `Tally OK. Transit loss: ${diff} Cumecs (${lossPct}%).`, diff, lossPct, qIn, qOut };
+  }
+  if (qOut > qIn) {
+    const draw = Number((qOut - qIn).toFixed(2));
+    return { status: "STORAGE_DRAW", badge: "STORAGE DRAW", color: "amber", message: qIn === 0 ? `Upstream OFF: Running on Storage (+${draw} Cumecs).` : `Drawing +${draw} Cumecs from Storage Reservoir.`, diff: -draw, lossPct: 0, qIn, qOut };
+  }
+  if (qIn > qOut) {
+    return { status: "STORAGE_FILLING", badge: "STORAGE FILLING", color: "blue", message: `Storage Filling: +${diff} Cumecs retained in reservoir.`, diff, lossPct: 0, qIn, qOut };
+  }
+  return { status: "BALANCED", badge: "BALANCED", color: "green", message: "Inflow equals Outflow.", diff: 0, lossPct: 0, qIn, qOut };
+}
+
+function badgeClasses(color) {
+  const map = {
+    red:    "bg-red-100 text-red-800 border-red-300",
+    orange: "bg-orange-100 text-orange-800 border-orange-300",
+    green:  "bg-emerald-100 text-emerald-800 border-emerald-300",
+    amber:  "bg-amber-100 text-amber-800 border-amber-300",
+    blue:   "bg-blue-100 text-blue-800 border-blue-300",
+    gray:   "bg-slate-100 text-slate-600 border-slate-300"
+  };
+  return map[color] || map.gray;
+}
+
+// ============================================================================
+// INITIALIZATION & CLOUDFLARE D1 DETECTION
+// ============================================================================
+async function initApp() {
+  document.getElementById("globalDatePicker").value = CURRENT_DATE;
+  updateAuthButton();
+  try {
+    const res = await fetch("/api/health", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.ok && data.db === "connected") {
+        IS_CLOUD_D1 = true;
+        const b = document.getElementById("dbStatusBadge");
+        b.textContent = "● LIVE CLOUDFLARE D1";
+        b.className = "text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300";
+        document.getElementById("demoBanner").classList.add("hidden");
+      }
+    }
+  } catch (e) {
+    IS_CLOUD_D1 = false;
+  }
+
+  if (!IS_CLOUD_D1) {
+    const b = document.getElementById("dbStatusBadge");
+    b.textContent = "● LOCAL DEMO MODE";
+    b.className = "text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300";
+    document.getElementById("demoBanner").classList.remove("hidden");
+  }
+
+  await loadOverview();
+}
+
+function onDateChange() {
+  CURRENT_DATE = document.getElementById("globalDatePicker").value;
+  if (SELECTED_SCHEME_ID) {
+    openScheme(SELECTED_SCHEME_ID);
+  } else {
+    loadOverview();
+  }
+}
+
+function renderCurrentView() {
+  if (SELECTED_SCHEME_ID && ACTIVE_SCHEME_DATA) {
+    renderSchemeView();
+  } else {
+    loadOverview();
+  }
+}
+
+function goHome() {
+  SELECTED_SCHEME_ID = null;
+  document.getElementById("viewScheme").classList.add("hidden");
+  document.getElementById("viewOverview").classList.remove("hidden");
+  loadOverview();
+}
+
+// ============================================================================
+// LOAD & RENDER DISTRICT-WISE OVERVIEW
+// ============================================================================
+async function loadOverview() {
+  const maxLossPct = Number(document.getElementById("lossThresholdSelect").value || 10);
+  if (IS_CLOUD_D1) {
+    const res = await fetch(`/api/overview?date=${CURRENT_DATE}&maxLossPct=${maxLossPct}`);
+    const data = await res.json();
+    OVERVIEW_SCHEMES = data.schemes || [];
+  } else {
+    // Compute from local demo store
+    OVERVIEW_SCHEMES = DEMO_STORE.schemes.map(s => {
+      const sNodes = DEMO_STORE.nodes.filter(n => n.scheme_id === s.id);
+      const roots = sNodes.filter(n => !n.parent_id);
+      const curQ = Number(roots.reduce((a, n) => a + Number(n.discharge_cumecs || 0), 0).toFixed(2));
+      const runP = sNodes.filter(n => n.node_type === "PUMP_STAGE").reduce((a, n) => a + Number(n.pumps_running || 0), 0);
+      const brkP = sNodes.filter(n => n.node_type === "PUMP_STAGE").reduce((a, n) => a + Number(n.pumps_breakdown || 0), 0);
+      let red = 0, orange = 0, storage = 0;
+      sNodes.forEach(p => {
+        const ch = sNodes.filter(c => c.parent_id === p.id);
+        if (ch.length) {
+          const ev = evaluateWaterBalance(p, ch);
+          if (ev.color === "red") red++;
+          else if (ev.color === "orange") orange++;
+          else if (ev.color === "amber" || ev.color === "blue") storage++;
+        }
+      });
+      return { ...s, current_discharge: curQ, running_pumps: runP, breakdown_pumps: brkP, red_alerts: red, orange_alerts: orange, storage_alerts: storage };
+    });
+  }
+
+  // Populate export scheme dropdown
+  const expSel = document.getElementById("exportSchemeSelect");
+  expSel.innerHTML = `<option value="ALL">All Schemes (State-Wide Consolidated)</option>` +
+    OVERVIEW_SCHEMES.map(s => `<option value="${s.id}">${s.district} — ${s.scheme_name}</option>`).join("");
+
+  renderOverview();
+}
+
+function renderOverview() {
+  const totalQ = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.current_discharge || 0), 0).toFixed(2);
+  const totalDesign = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.design_discharge || 0), 0).toFixed(1);
+  const runPumps = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.running_pumps || 0), 0);
+  const totPumps = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.total_pumps || 0), 0);
+  const redTotal = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.red_alerts || 0), 0);
+  const orgTotal = OVERVIEW_SCHEMES.reduce((a, s) => a + Number(s.orange_alerts || 0), 0);
+
+  // Group by District
+  const districts = {};
+  OVERVIEW_SCHEMES.forEach(s => {
+    if (!districts[s.district]) districts[s.district] = [];
+    districts[s.district].push(s);
+  });
+
+  const districtCards = Object.entries(districts).map(([dist, list]) => {
+    const dQ = list.reduce((a, s) => a + Number(s.current_discharge || 0), 0).toFixed(2);
+    const dPumps = list.reduce((a, s) => a + Number(s.running_pumps || 0), 0);
+    const dTotP = list.reduce((a, s) => a + Number(s.total_pumps || 0), 0);
+
+    const schemeRows = list.map(s => {
+      const pct = s.design_discharge > 0 ? Math.min(100, Math.round((s.current_discharge / s.design_discharge) * 100)) : 0;
+      let statusBadge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">BALANCED</span>`;
+      if (s.red_alerts > 0) statusBadge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-200">⚠ ${s.red_alerts} MISMATCH</span>`;
+      else if (s.orange_alerts > 0) statusBadge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">⚠ ${s.orange_alerts} CHECK BALANCE</span>`;
+      else if (s.storage_alerts > 0) statusBadge = `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">STORAGE ACTIVE</span>`;
+
+      return `
+        <div onclick="openScheme('${s.id}')" class="p-3.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:shadow-md bg-slate-50/70 hover:bg-white transition cursor-pointer">
+          <div class="flex justify-between items-start gap-2 mb-2">
+            <div>
+              <div class="font-bold text-sm text-slate-900">${s.scheme_name}</div>
+              <div class="text-[11px] text-slate-500">Source: ${s.river_source}</div>
+            </div>
+            ${statusBadge}
+          </div>
+          <div class="flex items-center justify-between text-xs mt-2">
+            <div><span class="font-bold text-blue-700 text-sm">${s.current_discharge}</span> <span class="text-slate-500">/ ${s.design_discharge} Cumecs</span></div>
+            <div class="text-slate-600">Pumps: <strong>${s.running_pumps}</strong>/${s.total_pumps}</div>
+          </div>
+          <div class="w-full bg-slate-200 h-1.5 rounded-full mt-2 overflow-hidden">
+            <div class="bg-blue-600 h-1.5 rounded-full" style="width:${pct}%"></div>
+          </div>
+          <div class="text-[11px] text-blue-700 font-semibold mt-2 text-right">Open Live SCADA & Canals →</div>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+        <div class="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 mb-4 gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">${dist} District</h3>
+            <p class="text-xs text-slate-500">${list.length} Lift Irrigation Scheme(s)</p>
+          </div>
+          <div class="flex items-center gap-4 text-right">
+            <div>
+              <div class="text-[11px] text-slate-500">District Lift Flow</div>
+              <div class="text-lg font-extrabold text-blue-700">${dQ} <span class="text-xs font-medium text-slate-500">Cumecs</span></div>
+            </div>
+            <div>
+              <div class="text-[11px] text-slate-500">Active Pumps</div>
+              <div class="text-lg font-extrabold text-emerald-700">${dPumps}<span class="text-xs font-medium text-slate-400">/${dTotP}</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${schemeRows}</div>
+      </div>
+    `;
+  }).join("");
+
+  document.getElementById("viewOverview").innerHTML = `
+    <div class="mb-6 flex flex-wrap justify-between items-end gap-2">
+      <div>
+        <h2 class="text-xl font-extrabold text-slate-900">State & District-Wise Lift Irrigation Overview</h2>
+        <p class="text-xs text-slate-500">Operational Date: <strong>${CURRENT_DATE}</strong> • Click any scheme below to launch Live Pump SCADA & Canal Water Balance</p>
+      </div>
+    </div>
+
+    <!-- STATE KPI CARDS -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-semibold text-slate-500">Total State Lift Flow</div>
+        <div class="text-2xl font-extrabold text-blue-700 mt-1">${totalQ} <span class="text-xs font-medium text-slate-500">Cumecs</span></div>
+        <div class="text-[11px] text-slate-400 mt-1">Design Capacity: ${totalDesign} Cumecs</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-semibold text-slate-500">Active Pumps (State)</div>
+        <div class="text-2xl font-extrabold text-emerald-700 mt-1">${runPumps} <span class="text-xs font-medium text-slate-400">/ ${totPumps}</span></div>
+        <div class="text-[11px] text-slate-400 mt-1">Across ${OVERVIEW_SCHEMES.length} Major Schemes</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-semibold text-slate-500">Mismatch Errors (Red)</div>
+        <div class="text-2xl font-extrabold ${redTotal > 0 ? 'text-red-600' : 'text-slate-700'} mt-1">${redTotal}</div>
+        <div class="text-[11px] text-slate-400 mt-1">Downstream &gt; Upstream (+2%)</div>
+      </div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="text-xs font-semibold text-slate-500">Check Balance (Orange)</div>
+        <div class="text-2xl font-extrabold ${orgTotal > 0 ? 'text-orange-600' : 'text-slate-700'} mt-1">${orgTotal}</div>
+        <div class="text-[11px] text-slate-400 mt-1">Loss &gt; ${document.getElementById("lossThresholdSelect").value}% Unaccounted</div>
+      </div>
+    </div>
+
+    <!-- DISTRICT CARDS -->
+    <div class="space-y-5">${districtCards}</div>
+  `;
+}
+
+// ============================================================================
+// OPEN & RENDER SCHEME DETAIL VIEW (SCADA + CANAL + AUDIT)
+// ============================================================================
+async function openScheme(schemeId) {
+  SELECTED_SCHEME_ID = schemeId;
+  document.getElementById("viewOverview").classList.add("hidden");
+  document.getElementById("viewScheme").classList.remove("hidden");
+
+  if (IS_CLOUD_D1) {
+    const res = await fetch(`/api/scheme/${schemeId}?date=${CURRENT_DATE}&days=15`);
+    ACTIVE_SCHEME_DATA = await res.json();
+  } else {
+    const scheme = DEMO_STORE.schemes.find(s => s.id === schemeId);
+    const nodes = DEMO_STORE.nodes.filter(n => n.scheme_id === schemeId);
+    const audit_logs = DEMO_STORE.audit_logs.filter(a => a.scheme_id === schemeId);
+    ACTIVE_SCHEME_DATA = { ok: true, date: CURRENT_DATE, scheme, nodes, audit_logs };
+  }
+
+  renderSchemeView();
+}
+
+function switchSchemeTab(tab) {
+  ACTIVE_SCHEME_TAB = tab;
+  renderSchemeView();
+}
+
+function setTrendDays(days) {
+  TREND_DAYS = days;
+  renderSchemeView();
+}
+
+function renderSchemeView() {
+  const { scheme, nodes, audit_logs } = ACTIVE_SCHEME_DATA;
+  const pumpStages = nodes.filter(n => n.node_type === "PUMP_STAGE");
+  const rootStages = nodes.filter(n => !n.parent_id);
+  const totalLiftQ = rootStages.reduce((a, n) => a + Number(n.discharge_cumecs || 0), 0).toFixed(2);
+  const totalRunPumps = pumpStages.reduce((a, n) => a + Number(n.pumps_running || 0), 0);
+
+  let tabContent = "";
+  if (ACTIVE_SCHEME_TAB === "MECH") {
+    tabContent = renderMechanicalScadaTab(scheme, nodes, pumpStages);
+  } else if (ACTIVE_SCHEME_TAB === "CIVIL") {
+    tabContent = renderCivilCanalTab(nodes);
+  } else {
+    tabContent = renderAuditTab(audit_logs || []);
+  }
+
+  document.getElementById("viewScheme").innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div class="flex items-center gap-3">
+        <button onclick="goHome()" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+          ← All Districts
+        </button>
+        <div>
+          <div class="text-xs font-semibold text-blue-700 uppercase">${scheme.district} District • ${scheme.river_source}</div>
+          <h2 class="text-xl font-extrabold text-slate-900">${scheme.scheme_name}</h2>
+        </div>
+      </div>
+      <div class="flex items-center gap-3">
+        <div class="text-right bg-white px-3 py-1.5 rounded-xl border border-slate-200">
+          <div class="text-[10px] text-slate-500">Current Lift (${CURRENT_DATE})</div>
+          <div class="text-sm font-extrabold text-blue-700">${totalLiftQ} Cumecs • ${totalRunPumps}/${scheme.total_pumps} Pumps</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SCHEME NAVIGATION TABS -->
+    <div class="flex flex-wrap gap-2 border-b border-slate-200 pb-3 mb-5">
+      <button onclick="switchSchemeTab('MECH')" class="px-4 py-2 rounded-xl text-xs font-bold transition ${ACTIVE_SCHEME_TAB==='MECH' ? 'bg-blue-700 text-white shadow' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'}">
+        ⚙ Mechanical (Live Pump SCADA)
+      </button>
+      <button onclick="switchSchemeTab('CIVIL')" class="px-4 py-2 rounded-xl text-xs font-bold transition ${ACTIVE_SCHEME_TAB==='CIVIL' ? 'bg-blue-700 text-white shadow' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'}">
+        🌊 Civil (Canal Network & Water Balance)
+      </button>
+      <button onclick="switchSchemeTab('AUDIT')" class="px-4 py-2 rounded-xl text-xs font-bold transition ${ACTIVE_SCHEME_TAB==='AUDIT' ? 'bg-blue-700 text-white shadow' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'}">
+        🛡 Audit Trail (Officer Logs)
+      </button>
+    </div>
+
+    ${tabContent}
+  `;
+}
+
+// ============================================================================
+// TAB 1: MECHANICAL (ANIMATED PUMP SCADA + PUMP MATRIX)
+// ============================================================================
+function renderMechanicalScadaTab(scheme, allNodes, pumpStages) {
+  // Build dynamic animated SVG SCADA diagram for up to 3 pump stages + canals
+  const s1 = pumpStages[0];
+  const s2List = pumpStages.slice(1);
+  const canals = allNodes.filter(n => n.node_type === "MAIN_CANAL");
+
+  const s1Flow = s1 && s1.discharge_cumecs > 0;
+  const svgDiagram = `
+    <div class="bg-slate-900 rounded-2xl p-5 text-white shadow-lg overflow-x-auto mb-6 border border-slate-800">
+      <div class="flex justify-between items-center mb-3">
+        <div>
+          <h3 class="text-sm font-bold text-sky-300">LIVE HYDRAULIC SCADA MIMIC DIAGRAM</h3>
+          <p class="text-[11px] text-slate-400">Animated pipeline flow & impeller rotation synced with ${CURRENT_DATE} readings</p>
+        </div>
+        <span class="text-[11px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-emerald-400 font-semibold">
+          ● SCADA Telemetry Active
+        </span>
+      </div>
+
+      <svg viewBox="0 0 920 260" class="w-full min-w-[720px] h-auto">
+        <!-- River Source -->
+        <rect x="15" y="90" width="120" height="80" rx="12" fill="#0369a1" stroke="#38bdf8" stroke-width="2"/>
+        <text x="75" y="125" text-anchor="middle" fill="#e0f2fe" font-size="11" font-weight="bold">RIVER SOURCE</text>
+        <text x="75" y="145" text-anchor="middle" fill="#bae6fd" font-size="10">${scheme.river_source}</text>
+
+        <!-- Pipe: River -> Stage 1 -->
+        <line x1="135" y1="130" x2="215" y2="130" stroke="#334155" stroke-width="10" stroke-linecap="round"/>
+        ${s1Flow ? `<line x1="135" y1="130" x2="215" y2="130" stroke="#38bdf8" stroke-width="6" class="pipe-flowing"/>` : ""}
+
+        <!-- Stage 1 Pump House -->
+        ${s1 ? `
+          <rect x="215" y="75" width="175" height="110" rx="12" fill="#1e293b" stroke="${s1Flow ? '#22c55e' : '#64748b'}" stroke-width="2"/>
+          <circle cx="245" cy="110" r="14" fill="#0f172a" stroke="${s1.pumps_running > 0 ? '#4ade80' : '#64748b'}" stroke-width="2"/>
+          <g class="${s1.pumps_running > 0 ? 'impeller-spin' : ''}" transform="translate(245,110)">
+            <line x1="-8" y1="0" x2="8" y2="0" stroke="#4ade80" stroke-width="2.5"/>
+            <line x1="0" y1="-8" x2="0" y2="8" stroke="#4ade80" stroke-width="2.5"/>
+          </g>
+          <text x="270" y="106" fill="#f8fafc" font-size="11" font-weight="bold">STAGE 1</text>
+          <text x="270" y="122" fill="#94a3b8" font-size="10">Pumps: ${s1.pumps_running}/${s1.total_pumps} ON</text>
+          <text x="302" y="152" text-anchor="middle" fill="#38bdf8" font-size="16" font-weight="bold">${s1.discharge_cumecs} Cumecs</text>
+          <text x="302" y="170" text-anchor="middle" fill="#94a3b8" font-size="9">Design: ${s1.design_discharge} Cumecs</text>
+        ` : ""}
+
+        <!-- Branching Pipes to Stage 2A / 2B or Direct Main Canal -->
+        ${s2List.length > 0 ? s2List.slice(0, 2).map((st, idx) => {
+          const yPos = s2List.length === 1 ? 130 : (idx === 0 ? 68 : 192);
+          const flowing = st.discharge_cumecs > 0;
+          return `
+            <path d="M 390 130 C 430 130, 430 ${yPos}, 470 ${yPos}" fill="none" stroke="#334155" stroke-width="9"/>
+            ${flowing ? `<path d="M 390 130 C 430 130, 430 ${yPos}, 470 ${yPos}" fill="none" stroke="${st.has_storage ? '#fbbf24' : '#38bdf8'}" stroke-width="5" class="pipe-flowing"/>` : ""}
+            <rect x="470" y="${yPos - 44}" width="210" height="88" rx="12" fill="#1e293b" stroke="${flowing ? (st.has_storage ? '#f59e0b' : '#22c55e') : '#64748b'}" stroke-width="2"/>
+            <circle cx="496" cy="${yPos - 14}" r="12" fill="#0f172a" stroke="${st.pumps_running > 0 ? '#4ade80' : '#64748b'}" stroke-width="2"/>
+            <g class="${st.pumps_running > 0 ? 'impeller-spin' : ''}" transform="translate(496,${yPos - 14})">
+              <line x1="-7" y1="0" x2="7" y2="0" stroke="#4ade80" stroke-width="2"/>
+              <line x1="0" y1="-7" x2="0" y2="7" stroke="#4ade80" stroke-width="2"/>
+            </g>
+            <text x="516" y="${yPos - 16}" fill="#f8fafc" font-size="10" font-weight="bold">${st.node_name.slice(0, 24)}</text>
+            <text x="516" y="${yPos - 2}" fill="#94a3b8" font-size="9">Pumps: ${st.pumps_running}/${st.total_pumps} ${st.has_storage ? '• [STORAGE TANK]' : '• [DIRECT]'}</text>
+            <text x="575" y="${yPos + 24}" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="bold">${st.discharge_cumecs} Cumecs</text>
+          `;
+        }).join("") : ""}
+
+        <!-- Delivery to Main Canals -->
+        ${canals.slice(0, 2).map((mc, idx) => {
+          const yPos = canals.length === 1 ? 130 : (idx === 0 ? 68 : 192);
+          const startX = s2List.length > 0 ? 680 : 390;
+          const flowing = mc.discharge_cumecs > 0;
+          return `
+            <line x1="${startX}" y1="${yPos}" x2="740" y2="${yPos}" stroke="#334155" stroke-width="8"/>
+            ${flowing ? `<line x1="${startX}" y1="${yPos}" x2="740" y2="${yPos}" stroke="#2dd4bf" stroke-width="4" class="pipe-flowing"/>` : ""}
+            <rect x="740" y="${yPos - 34}" width="165" height="68" rx="10" fill="#0f766e" stroke="#2dd4bf" stroke-width="1.5"/>
+            <text x="822" y="${yPos - 10}" text-anchor="middle" fill="#ccfbf1" font-size="10" font-weight="bold">${mc.node_name.slice(0, 20)}</text>
+            <text x="822" y="${yPos + 14}" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="bold">${mc.discharge_cumecs} Cumecs</text>
+          `;
+        }).join("")}
+      </svg>
+    </div>
+  `;
+
+  // Stage-wise Pump Cards & Water Balance Check between Pump Stages
+  const stageCards = pumpStages.map(st => {
+    const children = allNodes.filter(n => n.parent_id === st.id);
+    const wb = children.length ? evaluateWaterBalance(st, children) : null;
+
+    let pumpDots = "";
+    for (let i = 0; i < st.total_pumps; i++) {
+      let cls = "bg-slate-200 text-slate-500 border-slate-300";
+      let lbl = "S";
+      if (i < st.pumps_running) { cls = "bg-emerald-500 text-white border-emerald-600 shadow-sm"; lbl = "ON"; }
+      else if (i < st.pumps_running + st.pumps_breakdown) { cls = "bg-red-500 text-white border-red-600"; lbl = "BD"; }
+      pumpDots += `<div title="Pump ${i+1}: ${lbl}" class="w-8 h-8 rounded-lg border text-[10px] font-bold flex items-center justify-center ${cls}">P${i+1}</div>`;
+    }
+
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex flex-wrap justify-between items-start gap-2 mb-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h4 class="font-bold text-slate-900 text-sm">${st.node_name}</h4>
+              ${st.has_storage ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">STORAGE RESERVOIR</span>` : `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">DIRECT LIFT</span>`}
+            </div>
+            <div class="text-xs text-slate-500 mt-0.5">Design: ${st.design_discharge} Cumecs • Total Pumps: ${st.total_pumps}</div>
+          </div>
+          <div class="text-right">
+            <div class="text-lg font-extrabold text-blue-700">${st.discharge_cumecs} <span class="text-xs font-medium text-slate-500">Cumecs</span></div>
+            <div class="text-[11px] text-slate-500">Run: <strong class="text-emerald-700">${st.pumps_running}</strong> | Standby: ${st.pumps_standby} | Breakdown: <strong class="text-red-600">${st.pumps_breakdown}</strong></div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5 mb-3">${pumpDots}</div>
+
+        ${wb ? `
+          <div class="mt-3 p-2.5 rounded-xl border text-xs flex flex-wrap justify-between items-center gap-2 ${badgeClasses(wb.color)}">
+            <div><strong>${wb.badge}:</strong> ${wb.message}</div>
+            <div class="font-semibold">In: ${wb.qIn} → Out: ${wb.qOut} Cumecs</div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }).join("");
+
+  return svgDiagram + `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">${stageCards}</div>`;
+}
+
+// ============================================================================
+// TAB 2: CIVIL (CANAL NETWORK HIERARCHY + WATER BALANCE + 7/15 DAY HOVER TREND)
+// ============================================================================
+function getDateWindow(endDateStr, days) {
+  const arr = [];
+  const end = new Date(endDateStr);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(d.getDate() - i);
+    arr.push(d.toISOString().slice(0, 10));
+  }
+  return arr;
+}
+
+function renderCivilCanalTab(nodes) {
+  const dates = getDateWindow(CURRENT_DATE, TREND_DAYS);
+
+  // Build recursive tree HTML
+  function renderNodeTree(node, depth = 0) {
+    const children = nodes.filter(c => c.parent_id === node.id);
+    const wb = children.length ? evaluateWaterBalance(node, children) : null;
+
+    // Build trend blocks with hover tooltip data
+    const trendBlocks = dates.map((dt, idx) => {
+      const rec = (node.trend_by_date && node.trend_by_date[dt]) || { date: dt, status: dt === CURRENT_DATE ? node.status : "OFF", discharge: dt === CURRENT_DATE ? node.discharge_cumecs : 0 };
+      const prevDt = idx > 0 ? dates[idx - 1] : null;
+      const prevRec = prevDt && node.trend_by_date ? node.trend_by_date[prevDt] : null;
+      const prevQ = prevRec ? Number(prevRec.discharge || 0) : null;
+
+      let bg = "bg-slate-200 hover:bg-slate-300";
+      if (rec.discharge > 0) {
+        bg = rec.status === "PARTIAL" ? "bg-amber-400 hover:bg-amber-500" : "bg-emerald-500 hover:bg-emerald-600";
+      }
+
+      const pct = node.design_discharge > 0 ? Math.round((rec.discharge / node.design_discharge) * 100) : 0;
+      const delta = prevQ !== null ? Number((rec.discharge - prevQ).toFixed(2)) : null;
+
+      return `<div
+        class="w-4 h-5 rounded-sm cursor-pointer transition ${bg}"
+        onmouseenter="showTrendTooltip(event, '${node.node_name.replace(/'/g, "\\'")}', '${dt}', '${rec.status}', ${rec.discharge}, ${node.design_discharge}, ${pct}, ${delta === null ? 'null' : delta})"
+        onmouseleave="hideTrendTooltip()"
+      ></div>`;
+    }).join("");
+
+    const indentPx = depth * 22;
+    const typeLabel = node.node_type === "PUMP_STAGE" ? "PUMP STAGE" : (node.node_type === "MAIN_CANAL" ? "MAIN CANAL" : "SUB-CANAL");
+    const typeColor = node.node_type === "PUMP_STAGE" ? "bg-blue-100 text-blue-800" : (node.node_type === "MAIN_CANAL" ? "bg-teal-100 text-teal-800" : "bg-indigo-100 text-indigo-800");
+
+    let html = `
+      <div style="margin-left:${indentPx}px" class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm mb-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded ${typeColor}">${typeLabel}</span>
+              <span class="font-bold text-sm text-slate-900">${node.node_name}</span>
+              ${node.has_storage ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">STORAGE</span>` : ""}
+            </div>
+            <div class="text-xs text-slate-500 mt-1">
+              Flow: <strong class="text-blue-700">${node.discharge_cumecs} Cumecs</strong> / Design: ${node.design_discharge} Cumecs
+              ${node.updated_by ? ` • <span class="text-[11px]">Updated by ${node.updated_by}</span>` : ""}
+            </div>
+          </div>
+
+          <!-- 7/15 Day Trend Strip -->
+          <div class="flex flex-col items-end">
+            <div class="text-[10px] text-slate-400 mb-1">Last ${TREND_DAYS} Days Trend (Hover for Avg Flow)</div>
+            <div class="flex gap-1">${trendBlocks}</div>
+          </div>
+        </div>
+
+        ${wb ? `
+          <div class="mt-2.5 px-3 py-2 rounded-lg border text-xs flex flex-wrap justify-between items-center gap-2 ${badgeClasses(wb.color)}">
+            <div><strong>${wb.badge}:</strong> ${wb.message}</div>
+            <div class="font-bold">Upstream: ${wb.qIn} | Downstream Sum: ${wb.qOut} Cumecs</div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    children.forEach(c => { html += renderNodeTree(c, depth + 1); });
+    return html;
+  }
+
+  const roots = nodes.filter(n => !n.parent_id);
+  const treeHtml = roots.map(r => renderNodeTree(r, 0)).join("");
+
+  return `
+    <div class="flex flex-wrap justify-between items-center gap-3 mb-4 bg-white p-3.5 rounded-xl border border-slate-200">
+      <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+        <span class="px-2 py-0.5 rounded border bg-emerald-100 text-emerald-800 border-emerald-300">BALANCED</span>
+        <span class="px-2 py-0.5 rounded border bg-orange-100 text-orange-800 border-orange-300">CHECK BALANCE (&gt;${document.getElementById("lossThresholdSelect").value}% Loss)</span>
+        <span class="px-2 py-0.5 rounded border bg-red-100 text-red-800 border-red-300">MISMATCH ERROR (&gt;2% Excess)</span>
+        <span class="px-2 py-0.5 rounded border bg-amber-100 text-amber-800 border-amber-300">STORAGE DRAW</span>
+        <span class="px-2 py-0.5 rounded border bg-blue-100 text-blue-800 border-blue-300">STORAGE FILLING</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span class="text-xs text-slate-500">Trend Window:</span>
+        <button onclick="setTrendDays(7)" class="px-2.5 py-1 rounded text-xs font-bold ${TREND_DAYS===7 ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}">7 Days</button>
+        <button onclick="setTrendDays(15)" class="px-2.5 py-1 rounded text-xs font-bold ${TREND_DAYS===15 ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700'}">15 Days</button>
+      </div>
+    </div>
+    <div>${treeHtml}</div>
+  `;
+}
+
+function showTrendTooltip(e, name, date, status, q, design, pct, delta) {
+  const tt = document.getElementById("trendTooltip");
+  const deltaStr = delta === null ? "—" : (delta > 0 ? `<span class="text-emerald-400">+${delta} Cumecs ↑</span>` : (delta < 0 ? `<span class="text-orange-400">${delta} Cumecs ↓</span>` : `<span class="text-slate-300">No change</span>`));
+  tt.innerHTML = `
+    <div class="font-bold text-sky-300 mb-1">${name}</div>
+    <div class="flex justify-between"><span>Date:</span><strong>${date}</strong></div>
+    <div class="flex justify-between"><span>Status:</span><strong>${status}</strong></div>
+    <div class="flex justify-between"><span>Avg Flow:</span><strong class="text-emerald-400">${q} Cumecs</strong></div>
+    <div class="flex justify-between"><span>% of Design:</span><strong>${pct}% (of ${design})</strong></div>
+    <div class="flex justify-between border-t border-slate-700 mt-1 pt-1"><span>vs Prev Day:</span>${deltaStr}</div>
+  `;
+  tt.classList.remove("hidden");
+  const x = Math.min(window.innerWidth - 240, e.clientX + 12);
+  const y = Math.min(window.innerHeight - 150, e.clientY + 12);
+  tt.style.left = x + "px";
+  tt.style.top = y + "px";
+}
+
+function hideTrendTooltip() {
+  document.getElementById("trendTooltip").classList.add("hidden");
+}
+
+// ============================================================================
+// TAB 3: AUDIT TRAIL (EXECUTIVE OVERSIGHT)
+// ============================================================================
+function renderAuditTab(logs) {
+  if (!logs.length) {
+    return `<div class="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">No officer updates recorded yet for this scheme.</div>`;
+  }
+  const rows = logs.map(a => `
+    <tr class="border-b border-slate-100 hover:bg-slate-50">
+      <td class="py-2.5 px-3 text-xs text-slate-500">${a.created_at || a.log_date}</td>
+      <td class="py-2.5 px-3 text-xs font-semibold text-slate-800">${a.officer_name} <span class="text-[10px] text-blue-700">(${a.officer_role})</span></td>
+      <td class="py-2.5 px-3 text-xs font-medium text-slate-900">${a.node_name}</td>
+      <td class="py-2.5 px-3 text-xs"><span class="text-slate-400">${a.old_discharge}</span> → <strong class="text-blue-700">${a.new_discharge} Cumecs</strong></td>
+      <td class="py-2.5 px-3 text-xs text-slate-600">${a.details || "-"}</td>
+    </tr>
+  `).join("");
+
+  return `
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+          <tr>
+            <th class="py-3 px-3">Timestamp</th>
+            <th class="py-3 px-3">Officer</th>
+            <th class="py-3 px-3">Node / Stage / Canal</th>
+            <th class="py-3 px-3">Discharge Change</th>
+            <th class="py-3 px-3">Details / Remarks</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+// ============================================================================
+// OFFICER AUTHENTICATION & CONCURRENCY-SAFE DATA ENTRY PORTAL
+// ============================================================================
+function updateAuthButton() {
+  const btn = document.getElementById("authBtn");
+  if (CURRENT_OFFICER) {
+    btn.textContent = `✎ Data Entry (${CURRENT_OFFICER.role})`;
+    btn.className = "text-xs font-semibold px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white shadow-sm";
+  } else {
+    btn.textContent = "Officer Login";
+    btn.className = "text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white shadow-sm";
+  }
+}
+
+function openAuthOrPortal() {
+  if (CURRENT_OFFICER) {
+    openPortalModal();
+  } else {
+    document.getElementById("loginErr").classList.add("hidden");
+    openModal("loginModal");
+  }
+}
+
+async function handleLogin() {
+  const username = document.getElementById("loginUser").value.trim();
+  const password = document.getElementById("loginPass").value;
+  const errBox = document.getElementById("loginErr");
+
+  if (IS_CLOUD_D1) {
+    const res = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      errBox.textContent = data.error || "Login failed.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+    CURRENT_OFFICER = data.user;
+  } else {
+    const demoUsers = {
+      ee_admin:  { username: "ee_admin",  pass: "wrd@2026",  full_name: "Executive Engineer (Admin)",  role: "EE_ADMIN" },
+      mech_eng:  { username: "mech_eng",  pass: "mech@2026", full_name: "Mechanical Section Engineer", role: "MECH_ENG" },
+      civil_eng: { username: "civil_eng", pass: "civil@2026",full_name: "Civil Section Engineer",      role: "CIVIL_ENG" }
+    };
+    const u = demoUsers[username];
+    if (!u || u.pass !== password) {
+      errBox.textContent = "Invalid credentials.";
+      errBox.classList.remove("hidden");
+      return;
+    }
+    CURRENT_OFFICER = { username: u.username, full_name: u.full_name, role: u.role, token: btoa(`${u.username}:${u.pass}`) };
+  }
+
+  localStorage.setItem("wrd_officer", JSON.stringify(CURRENT_OFFICER));
+  updateAuthButton();
+  closeModal("loginModal");
+  openPortalModal();
+}
+
+function logoutOfficer() {
+  CURRENT_OFFICER = null;
+  localStorage.removeItem("wrd_officer");
+  updateAuthButton();
+  closeModal("portalModal");
+}
+
+function openPortalModal() {
+  document.getElementById("portalOfficerInfo").textContent =
+    `Logged in as: ${CURRENT_OFFICER.full_name} [${CURRENT_OFFICER.role}] • Operational Date: ${CURRENT_DATE}`;
+
+  const sel = document.getElementById("portalSchemeSelect");
+  sel.innerHTML = OVERVIEW_SCHEMES.map(s => `<option value="${s.id}" ${s.id === SELECTED_SCHEME_ID ? 'selected' : ''}>${s.district} — ${s.scheme_name}</option>`).join("");
+
+  PORTAL_TAB = CURRENT_OFFICER.role === "CIVIL_ENG" ? "CIVIL" : "MECH";
+  openModal("portalModal");
+  renderPortalContent();
+}
+
+function switchPortalTab(tab) {
+  PORTAL_TAB = tab;
+  renderPortalContent();
+}
+
+async function renderPortalContent() {
+  const schemeId = document.getElementById("portalSchemeSelect").value;
+  document.getElementById("tabBtnMech").className = PORTAL_TAB === "MECH" ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 text-white" : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700";
+  document.getElementById("tabBtnCivil").className = PORTAL_TAB === "CIVIL" ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 text-white" : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700";
+
+  const body = document.getElementById("portalBody");
+
+  // Strict Role Lock UI
+  if (PORTAL_TAB === "MECH" && CURRENT_OFFICER.role === "CIVIL_ENG") {
+    body.innerHTML = `<div class="p-8 text-center bg-slate-50 rounded-xl border border-slate-200 text-sm text-slate-600">🔒 <strong>Access Restricted:</strong> Civil Engineers can only update Canal & Sub-Canal entries. Switch to the Civil tab.</div>`;
+    return;
+  }
+  if (PORTAL_TAB === "CIVIL" && CURRENT_OFFICER.role === "MECH_ENG") {
+    body.innerHTML = `<div class="p-8 text-center bg-slate-50 rounded-xl border border-slate-200 text-sm text-slate-600">🔒 <strong>Access Restricted:</strong> Mechanical Engineers can only update Pump Stage entries. Switch to the Mechanical tab.</div>`;
+    return;
+  }
+
+  let nodes = [];
+  if (IS_CLOUD_D1) {
+    const res = await fetch(`/api/scheme/${schemeId}?date=${CURRENT_DATE}&days=7`);
+    const data = await res.json();
+    nodes = data.nodes || [];
+  } else {
+    nodes = DEMO_STORE.nodes.filter(n => n.scheme_id === schemeId);
+  }
+
+  const filtered = PORTAL_TAB === "MECH"
+    ? nodes.filter(n => n.node_type === "PUMP_STAGE")
+    : nodes.filter(n => n.node_type !== "PUMP_STAGE");
+
+  const cards = filtered.map(n => `
+    <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/70">
+      <div class="flex justify-between items-center mb-3">
+        <div>
+          <div class="font-bold text-sm text-slate-900">${n.node_name}</div>
+          <div class="text-[11px] text-slate-500">Design: ${n.design_discharge} Cumecs • Version: v${n.version || 0}</div>
+        </div>
+        ${CURRENT_OFFICER.role === "EE_ADMIN" && n.node_type === "PUMP_STAGE" ? `
+          <label class="flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200 cursor-pointer">
+            <input type="checkbox" id="st_${n.id}" ${n.has_storage ? "checked" : ""} /> Has Storage Tank
+          </label>
+        ` : ""}
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Discharge (Cumecs)</label>
+          <input id="q_${n.id}" type="number" step="0.1" min="0" value="${n.discharge_cumecs}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-bold bg-white" />
+        </div>
+        ${n.node_type === "PUMP_STAGE" ? `
+          <div>
+            <label class="block text-[11px] font-semibold text-emerald-700 mb-1">Running Pumps</label>
+            <input id="pr_${n.id}" type="number" min="0" max="${n.total_pumps}" value="${n.pumps_running}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-red-700 mb-1">Breakdown Pumps</label>
+            <input id="pb_${n.id}" type="number" min="0" max="${n.total_pumps}" value="${n.pumps_breakdown}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white" />
+          </div>
+        ` : `
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Status</label>
+            <select id="stat_${n.id}" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white">
+              <option value="ON" ${n.status==="ON"?"selected":""}>ON</option>
+              <option value="PARTIAL" ${n.status==="PARTIAL"?"selected":""}>PARTIAL</option>
+              <option value="OFF" ${n.status==="OFF"?"selected":""}>OFF</option>
+            </select>
+          </div>
+        `}
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-600 mb-1">Remarks</label>
+          <input id="rem_${n.id}" type="text" value="${n.remarks || ''}" placeholder="Optional note" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white" />
+        </div>
+      </div>
+
+      <div class="mt-3 flex justify-between items-center">
+        <span id="msg_${n.id}" class="text-xs font-semibold"></span>
+        <button id="btn_${n.id}" onclick="saveNodeReading('${n.id}', '${n.node_type}', ${n.total_pumps}, ${n.version || 0})" class="px-4 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-sm">
+          Save Reading
+        </button>
+      </div>
+    </div>
+  `).join("");
+
+  // Add New Sub-Canal Box for Civil / EE
+  let addCanalBox = "";
+  if (PORTAL_TAB === "CIVIL") {
+    const parentOpts = nodes.map(n => `<option value="${n.id}">${n.node_name}</option>`).join("");
+    addCanalBox = `
+      <div class="p-4 rounded-xl border border-dashed border-blue-300 bg-blue-50/50">
+        <div class="font-bold text-xs text-blue-900 mb-2">+ Add New Sub-Canal / Branch</div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <select id="newParentId" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white">${parentOpts}</select>
+          <input id="newNodeName" type="text" placeholder="Sub-Canal Name (e.g. East Distributary)" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white" />
+          <div class="flex gap-2">
+            <input id="newNodeDesign" type="number" step="0.5" value="2.5" placeholder="Design Q" class="w-24 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white" />
+            <button onclick="addSubCanal('${schemeId}')" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-lg px-3">Add</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  body.innerHTML = cards + addCanalBox;
+}
+
+async function saveNodeReading(nodeId, nodeType, totalPumps, expectedVersion) {
+  const btn = document.getElementById(`btn_${nodeId}`);
+  const msg = document.getElementById(`msg_${nodeId}`);
+  btn.disabled = true;
+  btn.textContent = "Saving...";
+
+  const qVal = Number(document.getElementById(`q_${nodeId}`).value || 0);
+  const pr = nodeType === "PUMP_STAGE" ? Number(document.getElementById(`pr_${nodeId}`).value || 0) : 0;
+  const pb = nodeType === "PUMP_STAGE" ? Number(document.getElementById(`pb_${nodeId}`).value || 0) : 0;
+  const ps = Math.max(0, totalPumps - pr - pb);
+  const statusEl = document.getElementById(`stat_${nodeId}`);
+  const status = statusEl ? statusEl.value : (qVal > 0 ? "ON" : "OFF");
+  const remarks = document.getElementById(`rem_${nodeId}`).value.trim();
+  const stEl = document.getElementById(`st_${nodeId}`);
+  const has_storage = stEl ? (stEl.checked ? 1 : 0) : undefined;
+  const request_id = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  if (IS_CLOUD_D1) {
+    try {
+      const res = await fetch("/api/logs/update", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Officer-User": CURRENT_OFFICER.username,
+          "X-Officer-Token": CURRENT_OFFICER.token
+        },
+        body: JSON.stringify({
+          request_id, node_id: nodeId, log_date: CURRENT_DATE,
+          discharge_cumecs: qVal, pumps_running: pr, pumps_standby: ps, pumps_breakdown: pb,
+          status, remarks, expected_version: expectedVersion, has_storage
+        })
+      });
+      const data = await res.json();
+      if (res.status === 409) {
+        msg.className = "text-xs font-bold text-red-600";
+        msg.textContent = "⚠ " + data.error;
+        setTimeout(() => renderPortalContent(), 2200);
+        return;
+      }
+      if (!data.ok) {
+        msg.className = "text-xs font-bold text-red-600";
+        msg.textContent = "Error: " + data.error;
+        btn.disabled = false;
+        btn.textContent = "Save Reading";
+        return;
+      }
+      msg.className = "text-xs font-bold text-emerald-700";
+      msg.textContent = "✓ Saved atomically to Cloudflare D1 (v" + data.new_version + ")";
+      await renderPortalContent();
+      if (SELECTED_SCHEME_ID) openScheme(SELECTED_SCHEME_ID); else loadOverview();
+    } catch (e) {
+      msg.className = "text-xs font-bold text-red-600";
+      msg.textContent = "Network error. Please retry.";
+      btn.disabled = false;
+      btn.textContent = "Save Reading";
+    }
+  } else {
+    // Local Demo Store Save
+    const n = DEMO_STORE.nodes.find(x => x.id === nodeId);
+    const oldQ = n.discharge_cumecs;
+    n.discharge_cumecs = qVal;
+    n.pumps_running = pr;
+    n.pumps_standby = ps;
+    n.pumps_breakdown = pb;
+    n.status = status;
+    n.remarks = remarks;
+    if (has_storage !== undefined) n.has_storage = has_storage;
+    n.version = (n.version || 0) + 1;
+    n.updated_by = CURRENT_OFFICER.full_name;
+    if (!n.trend_by_date) n.trend_by_date = {};
+    n.trend_by_date[CURRENT_DATE] = { date: CURRENT_DATE, status, discharge: qVal, pumps_running: pr };
+
+    DEMO_STORE.audit_logs.unshift({
+      id: Date.now(), scheme_id: n.scheme_id, node_name: n.node_name, log_date: CURRENT_DATE,
+      action_type: nodeType === "PUMP_STAGE" ? "UPDATE_MECH" : "UPDATE_CIVIL",
+      old_discharge: oldQ, new_discharge: qVal, details: remarks || `Status: ${status}`,
+      officer_name: CURRENT_OFFICER.full_name, officer_role: CURRENT_OFFICER.role,
+      created_at: new Date().toLocaleString()
+    });
+    localStorage.setItem("wrd_demo_store_v1", JSON.stringify(DEMO_STORE));
+    msg.className = "text-xs font-bold text-emerald-700";
+    msg.textContent = "✓ Saved locally (Demo Mode)";
+    await renderPortalContent();
+    if (SELECTED_SCHEME_ID) openScheme(SELECTED_SCHEME_ID); else loadOverview();
+  }
+}
+
+async function addSubCanal(schemeId) {
+  const parent_id = document.getElementById("newParentId").value;
+  const node_name = document.getElementById("newNodeName").value.trim();
+  const design_discharge = Number(document.getElementById("newNodeDesign").value || 2.0);
+  if (!node_name) return alert("Please enter Sub-Canal name.");
+
+  if (IS_CLOUD_D1) {
+    const res = await fetch("/api/nodes/add", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Officer-User": CURRENT_OFFICER.username,
+        "X-Officer-Token": CURRENT_OFFICER.token
+      },
+      body: JSON.stringify({ scheme_id: schemeId, parent_id, node_name, design_discharge })
+    });
+    const data = await res.json();
+    if (!data.ok) return alert(data.error);
+  } else {
+    DEMO_STORE.nodes.push({
+      id: `${schemeId}_sc_${Date.now().toString(36)}`,
+      scheme_id: schemeId, parent_id, node_name, node_type: "SUB_CANAL",
+      has_storage: 0, design_discharge, total_pumps: 0, discharge_cumecs: 0,
+      pumps_running: 0, pumps_standby: 0, pumps_breakdown: 0, status: "OFF", version: 1, trend_by_date: {}
+    });
+    localStorage.setItem("wrd_demo_store_v1", JSON.stringify(DEMO_STORE));
+  }
+  renderPortalContent();
+  if (SELECTED_SCHEME_ID === schemeId) openScheme(schemeId);
+}
+
+// ============================================================================
+// HISTORICAL ARCHIVE & REAL EXCEL (.xlsx) EXPORT
+// ============================================================================
+function openExportModal() {
+  setExportPreset(30);
+  document.getElementById("exportStatus").classList.add("hidden");
+  openModal("exportModal");
+}
+
+function setExportPreset(days) {
+  const to = new Date(CURRENT_DATE);
+  const from = new Date(to);
+  from.setDate(from.getDate() - days);
+  document.getElementById("exportFrom").value = from.toISOString().slice(0, 10);
+  document.getElementById("exportTo").value = to.toISOString().slice(0, 10);
+}
+
+async function downloadHistoricalExcel() {
+  const from = document.getElementById("exportFrom").value;
+  const to = document.getElementById("exportTo").value;
+  const schemeId = document.getElementById("exportSchemeSelect").value;
+  const statusEl = document.getElementById("exportStatus");
+  statusEl.classList.remove("hidden");
+  statusEl.textContent = "Fetching historical records...";
+
+  let records = [];
+  if (IS_CLOUD_D1) {
+    const res = await fetch(`/api/history/export?from=${from}&to=${to}&scheme_id=${schemeId}`);
+    const data = await res.json();
+    records = data.records || [];
+  } else {
+    // Export from Demo Store trend history
+    const targetNodes = schemeId === "ALL" ? DEMO_STORE.nodes : DEMO_STORE.nodes.filter(n => n.scheme_id === schemeId);
+    targetNodes.forEach(n => {
+      const sc = DEMO_STORE.schemes.find(s => s.id === n.scheme_id);
+      Object.values(n.trend_by_date || {}).forEach(t => {
+        if (t.date >= from && t.date <= to) {
+          records.push({
+            log_date: t.date, district: sc.district, scheme_name: sc.scheme_name,
+            node_name: n.node_name, node_type: n.node_type, has_storage: n.has_storage ? "Yes" : "No",
+            design_discharge: n.design_discharge, status: t.status, discharge_cumecs: t.discharge,
+            pumps_running: t.pumps_running || 0, remarks: n.remarks || "", updated_by: n.updated_by || "DEMO"
+          });
+        }
+      });
+    });
+  }
+
+  if (!records.length) {
+    statusEl.textContent = "No records found in the selected date range.";
+    return;
+  }
+
+  const fileName = `WRD_LIS_History_${schemeId}_${from}_to_${to}.xlsx`;
+
+  if (typeof XLSX !== "undefined") {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(records);
+    XLSX.utils.book_append_sheet(wb, ws, "Daily_SCADA_Logs");
+
+    // Summary Sheet
+    const summaryMap = {};
+    records.forEach(r => {
+      const key = `${r.district} | ${r.scheme_name}`;
+      if (!summaryMap[key]) summaryMap[key] = { District: r.district, Scheme: r.scheme_name, Records: 0, Total_Flow_Sum: 0 };
+      summaryMap[key].Records++;
+      summaryMap[key].Total_Flow_Sum += Number(r.discharge_cumecs || 0);
+    });
+    const summaryRows = Object.values(summaryMap).map(x => ({
+      District: x.District, Scheme: x.Scheme, Entries: x.Records, Avg_Node_Flow_Cumecs: Number((x.Total_Flow_Sum / x.Records).toFixed(2))
+    }));
+    const wsSum = XLSX.utils.json_to_sheet(summaryRows);
+    XLSX.utils.book_append_sheet(wb, wsSum, "Scheme_Summary");
+
+    XLSX.writeFile(wb, fileName);
+    statusEl.textContent = `✓ Downloaded ${records.length} records to ${fileName}`;
+  } else {
+    // Offline CSV fallback
+    const headers = Object.keys(records[0]);
+    const csv = [headers.join(","), ...records.map(r => headers.map(h => JSON.stringify(r[h] ?? "")).join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName.replace(".xlsx", ".csv");
+    a.click();
+    statusEl.textContent = `✓ Downloaded CSV fallback (${records.length} records)`;
+  }
+}
+
+// ============================================================================
+// MODAL HELPERS
+// ============================================================================
+function openModal(id) {
+  const m = document.getElementById(id);
+  m.classList.remove("hidden");
+  m.classList.add("flex");
+}
+function closeModal(id) {
+  const m = document.getElementById(id);
+  m.classList.add("hidden");
+  m.classList.remove("flex");
+}
+
+window.addEventListener("DOMContentLoaded", initApp);
+</script>
+</body>
+</html>
